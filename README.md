@@ -41,12 +41,14 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 Команды рассчитаны на отдельный учебный кластер с kubeconfig, который не содержит контекст Food Platform. Например, выделенный kind-кластер. Перед выполнением задайте абсолютный путь к его kubeconfig и убедитесь в контексте.
 
 ```bash
-export KUBECONFIG=/absolute/path/to/homework-kubeconfig
+export KUBECONFIG=/tmp/homework03-kubeconfig
+kind create cluster --name homework03 --kubeconfig "$KUBECONFIG"
 kubectl config current-context
 helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
 helm repo update
 helm upgrade --install homework-nginx ingress-nginx/ingress-nginx \
-  --namespace ingress-nginx --create-namespace --wait
+  --namespace ingress-nginx --create-namespace --version 4.15.1 \
+  --set controller.service.type=ClusterIP --wait
 kubectl create namespace homework03
 kubectl -n homework03 apply -f manifests/
 kubectl -n homework03 rollout status deployment/homework-health --timeout=180s
@@ -55,20 +57,20 @@ kubectl -n homework03 get deployment,pods,service,ingress
 
 Манифесты можно применить командой `kubectl -n homework03 apply -f .` из `manifests/`. Для учебного задания используется ingress-nginx по требованиям курса. Инструкции: [установка](https://kubernetes.github.io/ingress-nginx/deploy/), [rewrite](https://kubernetes.github.io/ingress-nginx/examples/rewrite/).
 
-Для kind удобно открыть локальный порт отдельным терминалом:
+Для kind откройте локальный порт отдельным терминалом, используя тот же kubeconfig:
 
 ```bash
-kubectl -n ingress-nginx port-forward svc/homework-nginx-ingress-nginx-controller 18080:80
+kubectl -n ingress-nginx port-forward --address 127.0.0.1 svc/homework-nginx-ingress-nginx-controller 18080:80
 ```
 
-Добавьте `127.0.0.1 arch.homework` в `/etc/hosts` только при отсутствии конфликтующей записи. Альтернатива без изменения hosts — `curl --resolve arch.homework:18080:127.0.0.1 http://arch.homework:18080/health`. Если учебный Ingress доступен на порту 80, используйте URL из задания непосредственно.
+Добавьте `127.0.0.1 arch.homework` в `/etc/hosts` только при отсутствии конфликтующей записи. Альтернатива без изменения hosts — `curl --connect-to arch.homework:80:127.0.0.1:18080 http://arch.homework/health`. Если учебный Ingress доступен на порту 80, используйте URL из задания непосредственно.
 
 ```bash
 curl http://arch.homework/health
 curl http://arch.homework/health/
 newman run postman/health.postman_collection.json
 # Для port-forward на 18080:
-newman run postman/health.postman_collection.json --env-var baseUrl=http://arch.homework:18080
+newman run postman/health.postman_collection.json --env-var baseUrl=http://127.0.0.1:18080
 ```
 
 ## Дополнительное задание
@@ -76,6 +78,8 @@ newman run postman/health.postman_collection.json --env-var baseUrl=http://arch.
 ```bash
 kubectl -n homework03 apply -f optional/ingress-rewrite.yaml
 curl http://arch.homework/otusapp/pavel/health
+# Для kind с port-forward:
+curl --connect-to arch.homework:80:127.0.0.1:18080 http://arch.homework/otusapp/pavel/health
 ```
 
 Префикс `/otusapp/pavel` удаляется правилом rewrite, группа `$2` передаётся приложению как `/health`. При необходимости замените `pavel` на требуемое имя студента. Для port-forward используйте порт 18080.
@@ -89,6 +93,7 @@ kubectl -n homework03 delete -f optional/ingress-rewrite.yaml --ignore-not-found
 kubectl -n homework03 delete -f manifests/
 kubectl delete namespace homework03
 helm uninstall homework-nginx -n ingress-nginx
+kind delete cluster --name homework03 --kubeconfig "$KUBECONFIG"
 ```
 
 ## Фактические проверки
@@ -97,9 +102,28 @@ helm uninstall homework-nginx -n ingress-nginx
 - Локальная сборка Docker для linux/arm64 — успешно, образ `homework03-health:local`.
 - Оба запроса к отдельному контейнеру по выделенному localhost-порту 63503 — HTTP 200, ожидаемый JSON.
 - Newman 6.2.3 — 2 запроса, 6 проверок, 0 ошибок. Контейнер после теста остановлен и удалён.
-- Публикация Docker Hub подтверждена журналом сборки и отправки от 22.12.2026. Обе платформы linux/amd64 и linux/arm64 вошли в опубликованный мультиархитектурный образ. Digest: `sha256:2f2c26611b45a508e4b17d55476da5dcf70cd4ba8a2644cfc104f55311468be0`. [Docker Hub](https://hub.docker.com/r/gripiniak/homework03-health/tags). GitHub PR и проверка маршрутизации в Kubernetes ожидают выполнения. Локальный тест проверяет HTTP-контракт контейнера.
+- Публикация Docker Hub подтверждена журналом сборки и отправки от 22.12.2026. Обе платформы linux/amd64 и linux/arm64 вошли в опубликованный мультиархитектурный образ. Digest: `sha256:2f2c26611b45a508e4b17d55476da5dcf70cd4ba8a2644cfc104f55311468be0`. [Docker Hub](https://hub.docker.com/r/gripiniak/homework03-health/tags). Проверка маршрутизации в Kubernetes и GitHub PR также выполнены, см. ниже.
 
 - Статическая проверка YAML, селекторов, портов, ссылок Ingress, числа реплик и регулярного выражения rewrite — успешно.
 - Git HEAD Food Platform до и после: `17b6e2f4dfd6ac696d82393fde6f2223c605fbc0`; вывод `git status --porcelain=v1 -uall` совпал.
 
 - Сборка linux/amd64 и запуск контейнера через эмуляцию Docker Desktop — успешно, `/health` вернул ожидаемый JSON.
+
+### Проверка Kubernetes (22.12.2026)
+
+- Учебный кластер kind v0.33.0, Kubernetes v1.37.0, контекст `kind-homework03`, namespace `homework03`. NGINX Ingress Controller v1.15.1 установлен через Helm (chart 4.15.1, статус `deployed`).
+- Deployment `homework-health` — `2/2` Ready, 2 Available; оба Pod Running, 0 перезапусков. EndpointSlice — два адреса на порту 8000.
+- В изолированной среде адрес прокси, унаследованный kind, не был доступен из node-контейнера. Для проверки были импортированы локальные ARM64-слои опубликованного учебного образа и официальных образов контроллера и admission job. Манифест Deployment указывает опубликованный образ Docker Hub. Независимое скачивание образа из Docker Hub внутри Pod не проверялось.
+- Из-за исчерпания стандартных пулов Docker создана отдельная bridge-сеть kind с IPv4-подсетью `10.245.76.0/24`. Существующие сети не удалялись.
+
+Фактические запросы через Ingress (локально перенаправлен порт 18080, HTTP Host `arch.homework`):
+
+```text
+GET /health                       200 {"status":"OK"}
+GET /health/                      200 {"status":"OK"}
+GET /otusapp/pavel/health         200 {"status":"OK"}
+```
+
+Newman через Ingress: 2 запроса, 6 проверок, 0 ошибок. Host передается из переменной `host` коллекции, поэтому тест доступен без редактирования `/etc/hosts` через `baseUrl=http://127.0.0.1:18080`.
+
+[Pull Request для сдачи](https://github.com/pavelgr1408/homework03-health/pull/1).

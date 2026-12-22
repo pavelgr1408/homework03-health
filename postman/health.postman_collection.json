@@ -7,6 +7,10 @@
     {
       "key": "baseUrl",
       "value": "http://arch.homework"
+    },
+    {
+      "key": "host",
+      "value": "arch.homework"
     }
   ],
   "item": [
@@ -14,7 +18,13 @@
       "name": "GET /health",
       "request": {
         "method": "GET",
-        "url": "{{baseUrl}}/health"
+        "url": "{{baseUrl}}/health",
+        "header": [
+          {
+            "key": "Host",
+            "value": "{{host}}"
+          }
+        ]
       },
       "event": [
         {
@@ -34,7 +44,13 @@
       "name": "GET /health/",
       "request": {
         "method": "GET",
-        "url": "{{baseUrl}}/health/"
+        "url": "{{baseUrl}}/health/",
+        "header": [
+          {
+            "key": "Host",
+            "value": "{{host}}"
+          }
+        ]
       },
       "event": [
         {
